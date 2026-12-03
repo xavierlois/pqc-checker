@@ -69,7 +69,7 @@ chrome.action.setIcon({ imageData: iconFor(null) });
 const inflight = new Map(); // host -> Promise of result
 
 // tabState: the host is the top page of the tab, so Chrome's own TLS state can be read.
-async function probeHost(tabId, host, { allowTempTab = false, tabState = true } = {}) {
+async function probeOnce(tabId, host, { allowTempTab = false, tabState = true } = {}) {
   let r = { error: 'not read' };
   if (tabState) {
     try {
@@ -90,8 +90,22 @@ async function probeHost(tabId, host, { allowTempTab = false, tabState = true } 
   if (allowTempTab && (!r || r.error)) {
     r = (await probeInTempTab([host], { concurrency: 1, timeout: 8000 })).get(host);
   }
-  r = r || { error: 'no result', verdict: 'error' };
-  // Errors are cached too, so that a failing site does not trigger a probe on every page load.
+  r = r || { error: 'no result' };
+  if (r.error) r.verdict = 'error';
+  return r;
+}
+
+const RETRY_DELAY_MS = 5000;
+
+// Probes a host. If the probe fails, waits 5 s and tries one more time.
+async function probeHost(tabId, host, opts) {
+  let r = await probeOnce(tabId, host, opts);
+  if (r.error) {
+    await new Promise((res) => setTimeout(res, RETRY_DELAY_MS));
+    const still = await chrome.tabs.get(tabId).catch(() => null);
+    if (still) r = await probeOnce(tabId, host, opts);
+  }
+  // Errors are cached too (for 2 minutes), so that a failing site does not trigger a probe on every page load.
   // Do not cache a busy debugger (DevTools open, or a probe already running in this tab).
   if (!/debugger|attach/i.test(r.error || '')) await putCached(host, r);
   return r;
