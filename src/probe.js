@@ -141,12 +141,15 @@ export async function probeInTempTab(hosts, opts) {
 
 // Result cache per host, kept for 30 minutes in session storage (cleared when Chrome closes).
 const TTL_MS = 30 * 60 * 1000;
+const ERROR_TTL_MS = 2 * 60 * 1000;
 
 export async function getCached(host) {
   const key = 'pqc:' + host;
   const { [key]: e } = await chrome.storage.session.get(key);
   if (!e) return null;
-  if (Date.now() - e.time > TTL_MS) {
+  // Failed checks are kept only 2 minutes, so that a short-term error clears itself.
+  const ttl = e.result?.verdict === 'error' ? ERROR_TTL_MS : TTL_MS;
+  if (Date.now() - e.time > ttl) {
     chrome.storage.session.remove(key);
     return null;
   }
