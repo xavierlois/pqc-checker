@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>PQC Checker – History scan</title>
 <style>
-  body { font: 14px system-ui, sans-serif; margin: 24px auto; max-width: 1200px; padding: 0 16px; color: #1f2328; }
+  body { font: 14px system-ui, sans-serif; margin: 24px auto; max-width: 2200px; padding: 0 32px; color: #1f2328; }
   h1 { font-size: 22px; }
   .controls { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
   input[type=number] { width: 80px; }
@@ -16,7 +16,7 @@
   th, .c-verdict, .c-visits, .c-group, .c-protocol { white-space: nowrap; }
   .c-host { word-break: break-all; }
   /* Table cells ignore max-width, so long text is cut inside an inner block. */
-  .clip { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clip { max-width: max(200px, 22vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .c-host { min-width: 120px; }
   th { position: sticky; top: 0; background: #fff; cursor: pointer; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }

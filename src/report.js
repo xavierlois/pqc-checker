@@ -11,6 +11,7 @@ function isPrivate(host) {
   const h = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
   if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.home') || h.endsWith('.internal')) return true;
   if (h.includes(':')) return true; // IPv6 literal
+  if (!h.includes('.')) return true; // single-label name, for example a NAS on the LAN
   const m = h.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
   if (!m) return false;
   const [a, b] = [+m[1], +m[2]];
@@ -20,15 +21,18 @@ function isPrivate(host) {
 
 async function collectHosts(days, max, skipPrivate) {
   const items = await chrome.history.search({ text: '', startTime: Date.now() - days * 864e5, maxResults: 1e6 });
-  const visits = new Map();
+  const hosts = new Map(); // host -> { visits, https }
   for (const it of items) {
     let u;
     try { u = new URL(it.url); } catch { continue; }
     if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
     if (skipPrivate && isPrivate(u.host)) continue;
-    visits.set(u.host, (visits.get(u.host) || 0) + (it.visitCount || 1));
+    const e = hosts.get(u.host) || { visits: 0, https: false };
+    e.visits += it.visitCount || 1;
+    e.https ||= u.protocol === 'https:';
+    hosts.set(u.host, e);
   }
-  return [...visits].sort((a, b) => b[1] - a[1]).slice(0, max);
+  return [...hosts].sort((a, b) => b[1].visits - a[1].visits).slice(0, max);
 }
 
 function render() {
@@ -78,26 +82,48 @@ document.querySelectorAll('th').forEach((th) => th.onclick = () => {
   render();
 });
 
+// Errors that a second try cannot fix.
+const FINAL_ERRORS = /ERR_NAME_NOT_RESOLVED|ERR_BLOCKED_BY_CLIENT|ERR_CERT_|ERR_SSL_PROTOCOL_ERROR/;
+const RETRY_DELAY_MS = 5000;
+
 $('start').onclick = async () => {
   $('start').disabled = true;
   $('csv').disabled = true;
   const hosts = await collectHosts(+$('days').value, +$('max').value, $('noPrivate').checked);
-  data = hosts.map(([host, visits]) => ({ host, visits, verdict: 'pending' }));
+  // Hosts visited only over HTTP are not probed: that connection had no encryption.
+  data = hosts.map(([host, e]) => e.https
+    ? { host, visits: e.visits, verdict: 'pending' }
+    : { host, visits: e.visits, verdict: 'notls', noTls: true, error: 'visited over HTTP only' });
   const byHost = new Map(data.map((r) => [r.host, r]));
+  const toProbe = data.filter((r) => r.verdict === 'pending').map((r) => r.host);
   let done = 0;
-  render();
-  $('progress').textContent = `0 / ${data.length}`;
+  let total = toProbe.length;
   let pending = false;
-  await probeInTempTab(hosts.map(([h]) => h), {
-    concurrency: 6,
-    timeout: 10000,
-    onResult: (host, res) => {
-      Object.assign(byHost.get(host), res);
-      if (!res.error) putCached(host, res);
-      $('progress').textContent = `${++done} / ${data.length}`;
-      if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; render(); }); }
-    },
-  }).catch((e) => { $('progress').textContent = 'Scan failed: ' + (e.message || e); });
+  const onResult = (host, res) => {
+    const row = byHost.get(host);
+    for (const k of Object.keys(row)) if (k !== 'host' && k !== 'visits') delete row[k];
+    Object.assign(row, res);
+    if (!res.error) putCached(host, res);
+    $('progress').textContent = `${++done} / ${total}`;
+    if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; render(); }); }
+  };
+  render();
+  $('progress').textContent = `0 / ${total}`;
+  try {
+    await probeInTempTab(toProbe, { concurrency: 6, timeout: 10000, onResult });
+    // Retry failed hosts one time after 5 seconds, with less parallel load.
+    const retry = data.filter((r) => r.verdict === 'error' && !FINAL_ERRORS.test(r.error || '')).map((r) => r.host);
+    if (retry.length) {
+      $('progress').textContent = `Retrying ${retry.length} sites in 5 s…`;
+      await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+      done = 0;
+      total = retry.length;
+      await probeInTempTab(retry, { concurrency: 3, timeout: 15000, onResult });
+    }
+    $('progress').textContent = 'Done.';
+  } catch (e) {
+    $('progress').textContent = 'Scan failed: ' + (e.message || e);
+  }
   render();
   $('start').disabled = false;
   $('csv').disabled = false;
