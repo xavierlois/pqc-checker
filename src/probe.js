@@ -98,7 +98,12 @@ export async function probeHosts(tabId, hosts, { concurrency = 6, timeout = 1000
 
     const one = (host) => new Promise((resolve) => {
       waiters.set(host, resolve);
-      setTimeout(() => { if (!blocked.has(host)) finish(host, { error: 'timeout' }); }, timeout);
+      // On timeout, do not give up: check the host later by navigation.
+      setTimeout(() => {
+        if (results.has(host) || blocked.has(host)) return;
+        blocked.add(host);
+        resolve();
+      }, timeout);
       const url = `https://${host}/`;
       const expr = `fetch(${JSON.stringify(url)},{mode:'no-cors',credentials:'omit',cache:'no-store'}).catch(()=>0),0`;
       chrome.debugger.sendCommand(target, 'Runtime.evaluate', { expression: expr })
