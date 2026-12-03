@@ -4,6 +4,7 @@ const TITLES = {
   notls: 'No encryption (HTTP)',
   intercepted: 'Intercepted by antivirus',
   error: 'Check failed',
+  none: 'Not a website',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +23,8 @@ async function run(force = false) {
     ['Certificate', r.subject], ['Issuer', r.issuer], ['Error', r.error],
     ['Source', r.cached ? 'Cache (max. 30 min old)' : 'New check'],
   ].filter(([, v]) => v);
+  if (r.verdict === 'none') rows.length = 0;
+  if (r.verdict === 'none') $('recheck').hidden = true;
   for (const [k, v] of rows) {
     const tr = $('details').insertRow();
     tr.insertCell().textContent = k;

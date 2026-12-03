@@ -115,13 +115,14 @@ async function probeHost(tabId, host, opts) {
 async function checkTab(tabId, { force = false, auto = false } = {}) {
   const tab = await chrome.tabs.get(tabId);
   let u;
-  try { u = new URL(tab.url); } catch { return { error: 'This page has no URL.', verdict: 'error' }; }
+  try { u = new URL(tab.url || tab.pendingUrl); } catch { return { verdict: 'none' }; }
   if (u.protocol === 'http:') {
     setBadge(tabId, 'notls');
     return { host: u.host, noTls: true, verdict: 'notls' };
   }
   if (u.protocol !== 'https:') {
-    return auto ? null : { host: u.host, error: 'Only https pages can be checked.', verdict: 'error' };
+    // Browser pages (new tab, settings, extensions, files) have no network connection.
+    return auto ? null : { host: u.protocol === 'file:' ? 'Local file' : u.href.replace(/\/$/, ''), verdict: 'none' };
   }
 
   const host = u.host;
