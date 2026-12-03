@@ -35,8 +35,16 @@ async function collectHosts(days, max, skipPrivate) {
   return [...hosts].sort((a, b) => b[1].visits - a[1].visits).slice(0, max);
 }
 
+// Rows that match the site filter (case-insensitive substring of the host name).
+function visibleRows() {
+  const q = $('filter').value.trim().toLowerCase();
+  return q ? data.filter((r) => r.host.toLowerCase().includes(q)) : data;
+}
+
 function render() {
-  const sorted = [...data].sort((a, b) => {
+  const rows = visibleRows();
+  $('shown').textContent = rows.length === data.length ? '' : `${rows.length} of ${data.length} shown`;
+  const sorted = [...rows].sort((a, b) => {
     const va = sortKey === 'verdict' ? ORDER[a.verdict] : a[sortKey] ?? '';
     const vb = sortKey === 'verdict' ? ORDER[b.verdict] : b[sortKey] ?? '';
     return (va > vb ? 1 : va < vb ? -1 : b.visits - a.visits) * sortDir;
@@ -65,7 +73,7 @@ function render() {
     }
   }
   const counts = {};
-  for (const r of data) counts[r.verdict] = (counts[r.verdict] || 0) + 1;
+  for (const r of rows) counts[r.verdict] = (counts[r.verdict] || 0) + 1;
   $('summary').innerHTML = '';
   for (const v of ['pq', 'classic', 'notls', 'intercepted', 'error']) {
     if (!counts[v]) continue;
@@ -139,9 +147,11 @@ $('start').onclick = async () => {
 $('csv').onclick = () => {
   const cols = ['host', 'visits', 'verdict', 'group', 'protocol', 'cipher', 'issuer', 'subject', 'error'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const csv = [cols.join(','), ...data.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\r\n');
+  const csv = [cols.join(','), ...visibleRows().map((r) => cols.map((c) => esc(r[c])).join(','))].join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   a.download = `pqc-scan-${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
 };
+
+$('filter').addEventListener('input', render);
