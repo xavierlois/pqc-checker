@@ -1,4 +1,4 @@
-import { probeHosts, probeInTempTab, readTabSecurity, getCached, putCached } from './probe.js';
+import { probeHosts, probeInTempTab, readTabSecurity, getCached, putCached, isProbeTab } from './probe.js';
 
 const COLORS = {
   pq: '#2da44e',
@@ -59,7 +59,8 @@ function iconFor(verdict) {
 }
 
 function setBadge(tabId, verdict) {
-  chrome.action.setIcon({ tabId, imageData: iconFor(verdict) });
+  // The tab can be closed in the meantime.
+  chrome.action.setIcon({ tabId, imageData: iconFor(verdict) }).catch(() => {});
 }
 
 // Default icon for all tabs (grey bulb).
@@ -146,6 +147,8 @@ function safeHost(u) {
 }
 
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (info.status !== 'loading' && info.status !== 'complete') return;
+  if (await isProbeTab(tabId)) return; // hidden test tab of a scan
   if (info.status === 'loading') {
     // Show the cached result at once, or the grey bulb.
     const host = tab.url?.startsWith('https:') ? safeHost(tab.url) : '';

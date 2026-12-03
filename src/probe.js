@@ -135,6 +135,7 @@ export async function probeHosts(tabId, hosts, { concurrency = 6, timeout = 1000
 // Note: a navigation sends the cookies that Chrome has for the host.
 async function probeByNavigation(hosts, finish, timeout) {
   const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
+  await markProbeTab(tab.id, true);
   await new Promise((r) => setTimeout(r, 300));
   const target = { tabId: tab.id };
   let current = null;
@@ -176,7 +177,8 @@ async function probeByNavigation(hosts, finish, timeout) {
   } finally {
     chrome.debugger.onEvent.removeListener(listener);
     await chrome.debugger.detach(target).catch(() => {});
-    chrome.tabs.remove(tab.id).catch(() => {});
+    await chrome.tabs.remove(tab.id).catch(() => {});
+    await markProbeTab(tab.id, false);
   }
 }
 
@@ -218,11 +220,13 @@ export async function readTabSecurity(tabId, timeout = 3000) {
 // Same as probeHosts, but in a new background tab with an empty page.
 export async function probeInTempTab(hosts, opts) {
   const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
+  await markProbeTab(tab.id, true);
   await new Promise((r) => setTimeout(r, 300));
   try {
     return await probeHosts(tab.id, hosts, opts);
   } finally {
-    chrome.tabs.remove(tab.id).catch(() => {});
+    await chrome.tabs.remove(tab.id).catch(() => {});
+    await markProbeTab(tab.id, false);
   }
 }
 
@@ -245,4 +249,17 @@ export async function getCached(host) {
 
 export async function putCached(host, result) {
   await chrome.storage.session.set({ ['pqc:' + host]: { time: Date.now(), result } });
+}
+
+// Hidden test tabs are listed in session storage, so that the background script
+// does not run its automatic check or set an icon on them.
+export async function markProbeTab(tabId, on) {
+  const key = 'probeTab:' + tabId;
+  if (on) await chrome.storage.session.set({ [key]: true });
+  else await chrome.storage.session.remove(key);
+}
+
+export async function isProbeTab(tabId) {
+  const key = 'probeTab:' + tabId;
+  return !!(await chrome.storage.session.get(key))[key];
 }
