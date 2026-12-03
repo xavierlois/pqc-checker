@@ -13,6 +13,9 @@
   .chip { padding: 6px 12px; border-radius: 6px; font-weight: 600; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #eaeef2; }
+  th, .c-verdict, .c-visits, .c-group, .c-protocol { white-space: nowrap; }
+  .c-host { word-break: break-all; }
+  .c-issuer, .c-error { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   th { position: sticky; top: 0; background: #fff; cursor: pointer; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
   .pq { background: #2da44e; } .classic, .notls { background: #cf222e; }

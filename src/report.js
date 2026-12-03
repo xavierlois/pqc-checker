@@ -42,9 +42,15 @@ function render() {
   for (const r of sorted) {
     const tr = tbody.insertRow();
     const c = tr.insertCell();
+    c.className = 'c-verdict';
     c.innerHTML = `<span class="dot ${r.verdict}"></span>`;
     c.append(LABEL[r.verdict]);
-    for (const k of ['host', 'visits', 'group', 'protocol', 'issuer', 'error']) tr.insertCell().textContent = r[k] ?? '';
+    for (const k of ['host', 'visits', 'group', 'protocol', 'issuer', 'error']) {
+      const td = tr.insertCell();
+      td.className = 'c-' + k;
+      td.textContent = r[k] ?? '';
+      if (k === 'issuer' || k === 'error') td.title = td.textContent; // full text on hover
+    }
   }
   const counts = {};
   for (const r of data) counts[r.verdict] = (counts[r.verdict] || 0) + 1;
