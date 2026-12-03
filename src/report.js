@@ -99,16 +99,19 @@ $('start').onclick = async () => {
   let done = 0;
   let total = toProbe.length;
   let pending = false;
+  let phase = 'Checking';
+  let finished = false;
   const onResult = (host, res) => {
+    if (finished) return; // ignore late results after the end of the scan
     const row = byHost.get(host);
     for (const k of Object.keys(row)) if (k !== 'host' && k !== 'visits') delete row[k];
     Object.assign(row, res);
     if (!res.error) putCached(host, res);
-    $('progress').textContent = `${++done} / ${total}`;
+    $('progress').textContent = `${phase}: ${++done} / ${total}`;
     if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; render(); }); }
   };
   render();
-  $('progress').textContent = `0 / ${total}`;
+  $('progress').textContent = `${phase}: 0 / ${total}`;
   try {
     await probeInTempTab(toProbe, { concurrency: 6, timeout: 10000, onResult });
     // Retry failed hosts one time after 5 seconds, with less parallel load.
@@ -118,10 +121,14 @@ $('start').onclick = async () => {
       await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
       done = 0;
       total = retry.length;
+      phase = 'Retrying failed sites';
       await probeInTempTab(retry, { concurrency: 3, timeout: 15000, onResult });
     }
-    $('progress').textContent = 'Done.';
+    finished = true;
+    const errors = data.filter((r) => r.verdict === 'error').length;
+    $('progress').textContent = `Done: ${data.length} sites, ${retry.length} retried, ${errors} still with errors.`;
   } catch (e) {
+    finished = true;
     $('progress').textContent = 'Scan failed: ' + (e.message || e);
   }
   render();
