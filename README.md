@@ -21,6 +21,7 @@ Chrome does not give the TLS key exchange group to normal extension APIs. The ex
 
 1. For the current page, it reads the security state that Chrome already has (`Security.visibleSecurityStateChanged`). This sends no request.
 2. If this fails, or for other hosts, it sends one request **without cookies** and reads `securityDetails.keyExchangeGroup` from the response (`Network.responseReceived`).
+3. Some sites block this request with a `Cross-Origin-Resource-Policy` header (for example `claude.ai`, `x.com`). These sites are opened in a hidden tab with JavaScript disabled, and the security details of the page response are read.
 
 While the debugger is attached, Chrome shows the bar *"PQC Checker started debugging this browser"*. This is expected. Because of the cache, it shows only one time for each host every 30 minutes.
 
@@ -44,7 +45,7 @@ While the debugger is attached, Chrome shows the bar *"PQC Checker started debug
 ## Privacy
 
 - The extension sends no data to any server of its own. It has no analytics.
-- The history scan sends one request without cookies to each host that you select.
+- The history scan sends one request without cookies to each host that you select. For sites that block this request, the hidden-tab check opens the page normally, so Chrome sends its cookies for that site (JavaScript stays disabled).
 - Results are kept only in session storage and are deleted when Chrome closes.
 
 ## Limits

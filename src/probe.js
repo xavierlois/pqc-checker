@@ -48,23 +48,46 @@ export async function probeHosts(tabId, hosts, { concurrency = 6, timeout = 1000
     waiters.get(host)?.();
   };
 
+  // A response without security details is a blocked response (for example by CORP).
+  // Check such hosts later by navigation.
+  const record = (host, resp) => {
+    const r = fromResponse(resp);
+    if (r.error === 'no security details') {
+      blocked.add(host);
+      waiters.get(host)?.();
+    } else {
+      finish(host, r);
+    }
+  };
+
   const listener = (src, method, p) => {
     if (src.tabId !== tabId) return;
     if (method === 'Network.requestWillBeSent') {
       if (p.redirectResponse) {
         const rh = safeHost(p.redirectResponse.url);
-        if (wanted.has(rh)) finish(rh, fromResponse(p.redirectResponse));
+        if (wanted.has(rh)) record(rh, p.redirectResponse);
       }
       const h = safeHost(p.request.url);
       if (wanted.has(h)) reqHost.set(p.requestId, h);
     } else if (method === 'Network.responseReceived') {
       const h = safeHost(p.response.url);
-      if (wanted.has(h)) finish(h, fromResponse(p.response));
+      if (wanted.has(h)) record(h, p.response);
     } else if (method === 'Network.loadingFailed') {
       const h = reqHost.get(p.requestId);
-      if (h) finish(h, { error: p.errorText });
+      if (!h) return;
+      reqHost.delete(p.requestId);
+      // A Cross-Origin-Resource-Policy header blocks the probe before Chrome reports the
+      // response (for example claude.ai, x.com). Check these hosts later by navigation.
+      if (/BLOCKED_BY_RESPONSE/.test(p.errorText)) {
+        blocked.add(h);
+        waiters.get(h)?.();
+        return;
+      }
+      finish(h, { error: p.errorText });
     }
   };
+
+  const blocked = new Set();
 
   await chrome.debugger.attach(target, '1.3');
   chrome.debugger.onEvent.addListener(listener);
@@ -75,7 +98,7 @@ export async function probeHosts(tabId, hosts, { concurrency = 6, timeout = 1000
 
     const one = (host) => new Promise((resolve) => {
       waiters.set(host, resolve);
-      setTimeout(() => finish(host, { error: 'timeout' }), timeout);
+      setTimeout(() => { if (!blocked.has(host)) finish(host, { error: 'timeout' }); }, timeout);
       const url = `https://${host}/`;
       const expr = `fetch(${JSON.stringify(url)},{mode:'no-cors',credentials:'omit',cache:'no-store'}).catch(()=>0),0`;
       chrome.debugger.sendCommand(target, 'Runtime.evaluate', { expression: expr })
@@ -90,7 +113,66 @@ export async function probeHosts(tabId, hosts, { concurrency = 6, timeout = 1000
     chrome.debugger.onEvent.removeListener(listener);
     await chrome.debugger.detach(target).catch(() => {});
   }
+
+  const rest = [...blocked].filter((h) => !results.has(h));
+  if (rest.length) {
+    try {
+      await probeByNavigation(rest, finish, timeout);
+    } catch (e) {
+      for (const h of rest) finish(h, { error: String(e.message || e) });
+    }
+  }
   return results;
+}
+
+// Fallback for hosts that block fetch probes: opens each host in a hidden tab with
+// JavaScript disabled and reads the security details of the document response.
+// Note: a navigation sends the cookies that Chrome has for the host.
+async function probeByNavigation(hosts, finish, timeout) {
+  const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
+  await new Promise((r) => setTimeout(r, 300));
+  const target = { tabId: tab.id };
+  let current = null;
+  let done = null;
+  const listener = (src, method, p) => {
+    if (src.tabId !== tab.id || !current) return;
+    let resp = null;
+    if (method === 'Network.requestWillBeSent' && p.redirectResponse && safeHost(p.redirectResponse.url) === current) {
+      resp = p.redirectResponse;
+    } else if (method === 'Network.responseReceived' && p.type === 'Document' && safeHost(p.response.url) === current) {
+      resp = p.response;
+    }
+    if (!resp) return;
+    // Chrome can send an internal redirect without security details first. Wait for the real response.
+    const r = fromResponse(resp);
+    if (r.error) return;
+    finish(current, r);
+    done?.();
+  };
+  chrome.debugger.onEvent.addListener(listener);
+  try {
+    await chrome.debugger.attach(target, '1.3');
+    await chrome.debugger.sendCommand(target, 'Network.enable');
+    await chrome.debugger.sendCommand(target, 'Network.setCacheDisabled', { cacheDisabled: true });
+    await chrome.debugger.sendCommand(target, 'Page.enable');
+    await chrome.debugger.sendCommand(target, 'Emulation.setScriptExecutionDisabled', { value: true });
+    for (const host of hosts) {
+      current = host;
+      await new Promise((resolve) => {
+        done = resolve;
+        const fail = (error) => { finish(host, { error }); resolve(); };
+        setTimeout(() => fail('timeout'), timeout);
+        chrome.debugger.sendCommand(target, 'Page.navigate', { url: `https://${host}/` })
+          .then((r) => { if (r?.errorText) fail(r.errorText); }, (e) => fail(String(e.message || e)));
+      });
+      current = null;
+      await chrome.debugger.sendCommand(target, 'Page.stopLoading').catch(() => {});
+    }
+  } finally {
+    chrome.debugger.onEvent.removeListener(listener);
+    await chrome.debugger.detach(target).catch(() => {});
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
 }
 
 // Reads the TLS state that Chrome already has for the page in the tab (the
