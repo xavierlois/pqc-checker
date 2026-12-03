@@ -48,8 +48,16 @@ function render() {
     for (const k of ['host', 'visits', 'group', 'protocol', 'issuer', 'error']) {
       const td = tr.insertCell();
       td.className = 'c-' + k;
-      td.textContent = r[k] ?? '';
-      if (k === 'issuer' || k === 'error') td.title = td.textContent; // full text on hover
+      const text = String(r[k] ?? '');
+      if (k === 'issuer' || k === 'error') {
+        const div = document.createElement('div');
+        div.className = 'clip';
+        div.textContent = text;
+        div.title = text; // full text on hover
+        td.append(div);
+      } else {
+        td.textContent = text;
+      }
     }
   }
   const counts = {};
