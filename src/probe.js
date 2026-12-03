@@ -1,0 +1,158 @@
+// Shared probe logic. Uses the Chrome DevTools Protocol through chrome.debugger,
+// because it is the only extension API that exposes the TLS key exchange group.
+
+const INTERCEPTORS = /avast|avg|kaspersky|eset|bitdefender|norton|mcafee|fortinet|zscaler|sophos|trend micro/i;
+
+export function verdictOf(r) {
+  if (!r) return 'unknown';
+  if (r.error) return 'error';
+  if (r.noTls) return 'notls';
+  if (r.intercepted) return 'intercepted';
+  return /mlkem|kyber/i.test(r.group || '') ? 'pq' : 'classic';
+}
+
+function safeHost(u) {
+  try { return new URL(u).host; } catch { return ''; }
+}
+
+function fromResponse(resp) {
+  if (!resp.url.startsWith('https:')) return { noTls: true, status: resp.status };
+  const sd = resp.securityDetails;
+  if (!sd) return { error: 'no security details' };
+  return {
+    status: resp.status,
+    protocol: sd.protocol,
+    group: sd.keyExchangeGroup || sd.keyExchange || '',
+    cipher: sd.cipher,
+    issuer: sd.issuer,
+    subject: sd.subjectName,
+    intercepted: INTERCEPTORS.test(sd.issuer || ''),
+  };
+}
+
+// Sends one credential-less GET per host from inside the given tab and records
+// the security details of the first response (or redirect) for that host.
+export async function probeHosts(tabId, hosts, { concurrency = 6, timeout = 10000, onResult } = {}) {
+  const target = { tabId };
+  const wanted = new Set(hosts);
+  const results = new Map();
+  const reqHost = new Map();
+  const waiters = new Map();
+
+  const finish = (host, r) => {
+    if (!results.has(host)) {
+      r.verdict = verdictOf(r);
+      results.set(host, r);
+      onResult?.(host, r);
+    }
+    waiters.get(host)?.();
+  };
+
+  const listener = (src, method, p) => {
+    if (src.tabId !== tabId) return;
+    if (method === 'Network.requestWillBeSent') {
+      if (p.redirectResponse) {
+        const rh = safeHost(p.redirectResponse.url);
+        if (wanted.has(rh)) finish(rh, fromResponse(p.redirectResponse));
+      }
+      const h = safeHost(p.request.url);
+      if (wanted.has(h)) reqHost.set(p.requestId, h);
+    } else if (method === 'Network.responseReceived') {
+      const h = safeHost(p.response.url);
+      if (wanted.has(h)) finish(h, fromResponse(p.response));
+    } else if (method === 'Network.loadingFailed') {
+      const h = reqHost.get(p.requestId);
+      if (h) finish(h, { error: p.errorText });
+    }
+  };
+
+  await chrome.debugger.attach(target, '1.3');
+  chrome.debugger.onEvent.addListener(listener);
+  try {
+    await chrome.debugger.sendCommand(target, 'Network.enable');
+    await chrome.debugger.sendCommand(target, 'Network.setCacheDisabled', { cacheDisabled: true });
+    await chrome.debugger.sendCommand(target, 'Network.setBypassServiceWorker', { bypass: true }).catch(() => {});
+
+    const one = (host) => new Promise((resolve) => {
+      waiters.set(host, resolve);
+      setTimeout(() => finish(host, { error: 'timeout' }), timeout);
+      const url = `https://${host}/`;
+      const expr = `fetch(${JSON.stringify(url)},{mode:'no-cors',credentials:'omit',cache:'no-store'}).catch(()=>0),0`;
+      chrome.debugger.sendCommand(target, 'Runtime.evaluate', { expression: expr })
+        .catch((e) => finish(host, { error: String(e.message || e) }));
+    });
+
+    const queue = [...hosts];
+    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+      while (queue.length) await one(queue.shift());
+    }));
+  } finally {
+    chrome.debugger.onEvent.removeListener(listener);
+    await chrome.debugger.detach(target).catch(() => {});
+  }
+  return results;
+}
+
+// Reads the TLS state that Chrome already has for the page in the tab (the
+// same data as the DevTools "Privacy and security" panel). Sends no request.
+export async function readTabSecurity(tabId, timeout = 3000) {
+  const target = { tabId };
+  let listener;
+  const got = new Promise((resolve) => {
+    listener = (src, method, p) => {
+      if (src.tabId !== tabId || method !== 'Security.visibleSecurityStateChanged') return;
+      const cs = p.visibleSecurityState?.certificateSecurityState;
+      if (cs) resolve(cs);
+    };
+    chrome.debugger.onEvent.addListener(listener);
+    setTimeout(() => resolve(null), timeout);
+  });
+  await chrome.debugger.attach(target, '1.3');
+  try {
+    await chrome.debugger.sendCommand(target, 'Security.enable');
+    const cs = await got;
+    if (!cs) return { error: 'no security state' };
+    const r = {
+      protocol: cs.protocol,
+      group: cs.keyExchangeGroup || cs.keyExchange || '',
+      cipher: cs.cipher,
+      issuer: cs.issuer,
+      subject: cs.subjectName,
+      intercepted: INTERCEPTORS.test(cs.issuer || ''),
+    };
+    r.verdict = verdictOf(r);
+    return r;
+  } finally {
+    chrome.debugger.onEvent.removeListener(listener);
+    await chrome.debugger.detach(target).catch(() => {});
+  }
+}
+
+// Same as probeHosts, but in a new background tab with an empty page.
+export async function probeInTempTab(hosts, opts) {
+  const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
+  await new Promise((r) => setTimeout(r, 300));
+  try {
+    return await probeHosts(tab.id, hosts, opts);
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
+
+// Result cache per host, kept for 30 minutes in session storage (cleared when Chrome closes).
+const TTL_MS = 30 * 60 * 1000;
+
+export async function getCached(host) {
+  const key = 'pqc:' + host;
+  const { [key]: e } = await chrome.storage.session.get(key);
+  if (!e) return null;
+  if (Date.now() - e.time > TTL_MS) {
+    chrome.storage.session.remove(key);
+    return null;
+  }
+  return e.result;
+}
+
+export async function putCached(host, result) {
+  await chrome.storage.session.set({ ['pqc:' + host]: { time: Date.now(), result } });
+}

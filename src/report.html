@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PQC Checker – History scan</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 24px auto; max-width: 1200px; padding: 0 16px; color: #1f2328; }
+  h1 { font-size: 22px; }
+  .controls { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+  input[type=number] { width: 80px; }
+  button { padding: 6px 14px; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; cursor: pointer; font: inherit; }
+  .summary { display: flex; gap: 10px; margin: 14px 0; flex-wrap: wrap; }
+  .chip { padding: 6px 12px; border-radius: 6px; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #eaeef2; }
+  th { position: sticky; top: 0; background: #fff; cursor: pointer; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  .pq { background: #2da44e; } .classic, .notls { background: #cf222e; }
+  .intercepted { background: #d4a72c; } .error, .pending { background: #8c959f; }
+  .chip.pq, .chip.classic, .chip.notls, .chip.intercepted, .chip.error { color: #fff; }
+  .muted { color: #59636e; }
+</style>
+</head>
+<body>
+  <h1>Post-quantum check of sites in your browser history</h1>
+  <p class="muted">The scan sends one request without cookies to each site. Chrome shows a debugging bar while the scan runs.</p>
+  <div class="controls">
+    <label>Days of history <input id="days" type="number" value="90" min="1"></label>
+    <label>Max. sites <input id="max" type="number" value="300" min="1"></label>
+    <label><input id="noPrivate" type="checkbox" checked> Skip local and private addresses</label>
+    <button id="start">Start scan</button>
+    <button id="csv" disabled>Export CSV</button>
+    <span id="progress" class="muted"></span>
+  </div>
+  <div id="summary" class="summary"></div>
+  <table>
+    <thead><tr>
+      <th data-k="verdict">Result</th><th data-k="host">Site</th><th data-k="visits">Visits</th>
+      <th data-k="group">Key exchange</th><th data-k="protocol">TLS</th><th data-k="issuer">Issuer</th><th data-k="error">Error</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <script src="report.js" type="module"></script>
+</body>
+</html>

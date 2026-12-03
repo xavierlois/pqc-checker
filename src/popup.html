@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px system-ui, sans-serif; width: 300px; margin: 0; padding: 14px; color: #1f2328; }
+  .row { display: flex; align-items: center; gap: 14px; }
+  .bulb { width: 44px; height: 44px; border-radius: 50%; flex: none; background: #d0d7de; transition: all .2s; }
+  .bulb.pq { background: #2da44e; box-shadow: 0 0 18px 4px #2da44e99; }
+  .bulb.classic, .bulb.notls { background: #cf222e; box-shadow: 0 0 18px 4px #cf222e99; }
+  .bulb.intercepted { background: #d4a72c; box-shadow: 0 0 18px 4px #d4a72c99; }
+  .bulb.checking { animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .4; } }
+  h1 { font-size: 15px; margin: 0 0 2px; }
+  .host { color: #59636e; word-break: break-all; }
+  table { width: 100%; margin-top: 12px; border-collapse: collapse; }
+  td { padding: 3px 0; vertical-align: top; }
+  td:first-child { color: #59636e; width: 90px; }
+  button { margin-top: 14px; width: 100%; padding: 7px; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; cursor: pointer; font: inherit; }
+  button:hover { background: #eaeef2; }
+</style>
+</head>
+<body>
+  <div class="row">
+    <div id="bulb" class="bulb checking"></div>
+    <div><h1 id="title">Checking…</h1><div id="host" class="host"></div></div>
+  </div>
+  <table id="details"></table>
+  <button id="recheck">Check again</button>
+  <button id="scan">Scan browser history…</button>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

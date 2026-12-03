@@ -1,0 +1,22 @@
+# Build output (Chrome Web Store packages)
+dist/
+*.zip
+*.crx
+*.pem
+
+# Exported scan results (contain browsing history)
+pqc-scan-*.csv
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local tooling
+node_modules/
+.env
+.env.*
+.claude/
